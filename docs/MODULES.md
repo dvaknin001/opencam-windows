@@ -48,7 +48,9 @@ Modules are loaded in file-name order before the rooms are made. Import helpers 
 
 `ed`, the editor: `take` (`{ dir, id, doc, edit, words, movie, wav, length }`), `timeline`, `length`, `words`, `video`, `player`, `selection` (`{ start, end }` in recording seconds, settable), `picked` (a cut's id), `time()`, `seek(t)`, `play()`, `pause()`, `playing()`, `change(name, timeline => {...})` (an undoable step, saved), `saveEdit(patch)` (keys of the edit outside the timeline, not undoable), `save()`, `refresh()`, `draw()`, `view()`, `reopen()`, `setSource(file)`, `showTab(id)`.
 
-`rec`, the recorder: `recording`, `paused`, `id`, `session` (the `TakeSession`), `files` (`{ dir, movie, wav }`), `camera` and `mic` (MediaStreams), `cameraLabel`, `cameras`, `stage`, `preview`, `level`, `script`, `line`, `now()` (recording seconds), `flash(text)`, `remember()` (before changing marks, for undo), `start()`, `stop()`, `togglePause()`, `reopenCamera()`.
+`rec`, the recorder: `recording`, `paused`, `id`, `session` (the `TakeSession`), `files` (`{ dir, movie, wav }`), `camera` and `mic` (MediaStreams), `cameraLabel`, `cameras`, `stage`, `preview`, `level`, `script`, `line`, `now()` (recording seconds), `flash(text)`, `remember()` (before changing marks, for undo), `start()`, `stop()`, `togglePause()`, `reopenCamera()`, `setScript({ title, text, path })` (into the teleprompter), `moveTo(line)`.
+
+Playing parts from other files in the editor (inserts, record over, moved parts) is the core's job: modules that make such parts only change the timeline.
 
 ## 3. In the export: `lib/render/stages/<NN>-<name>.js`
 

@@ -39,6 +39,9 @@ export const rec = {
   remember: () => remember(),
   start: () => start(), stop: (o) => stop(o), togglePause: () => togglePause(),
   reopenCamera: () => openCamera(),
+  /** Puts a script in the teleprompter: { title, text, path? }. */
+  setScript: (script) => setScript(script),
+  moveTo: (line) => moveTo(line),
   /** Extra streams to record beside the camera, set by modules before start: { name, stream } list. */
   extras: [],
 };
