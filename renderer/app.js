@@ -7,6 +7,24 @@ import * as editor from './editor.js';
 
 const app = {
   settings: {},
+  // What modules add (renderer/modules/*.js, docs/MODULES.md).
+  hooks: {
+    editorPanels: [], // { id, title, mount(el, ed), refresh?(ed) }
+    editorMenu: [], // (ed) => [{ label, run }]
+    exportKinds: [], // { label, kind } or { label, run(ed) }
+    overlays: [], // { mount(playerEl, ed), frame?(t, ed), open?(ed) }
+    timelineRows: [], // { draw(g, view, ed, box), hit?(x, y, view, ed) } drawn over the timeline
+    editorKeys: [], // (e, ed) => true when used
+    onTakeOpen: [], // (ed) => void
+    onChange: [], // (ed, name) => void, after every change
+    recordKeys: [], // (e, rec) => true when used
+    recordToolbar: [], // (el, rec) => void
+    recordStart: [], recordStop: [], // (rec, info) => void; recordStop also gets the saved { dir, id }
+    recordFrame: [], // (rec, t) => void, every frame while the Record room is open
+    settings: [], // { title, mount(el) }
+    rooms: [], // { id, title, icon (svg), mount(el), shown?() }
+  },
+  modules: {},
   room: 'record',
   projectDir: null,
   show,
@@ -30,7 +48,8 @@ const app = {
 function show(room) {
   if (room !== 'editor') editor.pause();
   app.room = room;
-  for (const r of ['record', 'cutting', 'editor', 'howto', 'settings']) $(`#${r}`).classList.toggle('hidden', r !== room);
+  for (const sec of document.querySelectorAll('main > .room')) sec.classList.toggle('hidden', sec.id !== room);
+  app.hooks.rooms.find((r) => r.id === room)?.shown?.();
   document.querySelectorAll('.room-link').forEach((b) => b.classList.toggle('on', b.dataset.room === room || (room === 'editor' && b.dataset.room === 'cutting')));
   record.shown(room === 'record');
   if (room === 'cutting') cutting.refresh();
@@ -45,8 +64,19 @@ function setWall(w) {
 }
 
 async function renderSettings() {
+  renderSettingsCore();
+  for (const sec of app.hooks.settings) {
+    const box = h('div', { class: 'glass panel', style: { marginTop: '10px' } }, h('div', { class: 'label', style: { marginBottom: '6px' } }, sec.title));
+    $('#settings').append(box);
+    try { sec.mount(box); } catch (e) { fail(e); }
+  }
+}
+app.renderSettings = renderSettings;
+
+function renderSettingsCore() {
   const s = app.settings;
   const root = $('#settings');
+  root.style.overflow = 'auto';
   const rootPath = h('div', { class: 'quiet' }, s.root);
   const tools = s.tools ?? {};
   const field = (label, help, control) => h('div', { class: 'setting' }, h('div', {}, h('div', {}, label), help ? h('div', { class: 'help' }, help) : null), control);
@@ -104,12 +134,34 @@ function renderHowTo() {
   );
 }
 
+/** Each module in renderer/modules/ gets `install(app)` before the rooms are made. */
+async function loadModules() {
+  let names = [];
+  try { names = await api.call('app:modules'); } catch {}
+  for (const n of names) {
+    try {
+      const m = await import(`./modules/${n}`);
+      app.modules[n.replace(/\.js$/, '')] = m;
+      await m.install?.(app);
+    } catch (e) { console.error(`module ${n}`, e); toast(`The ${n} part did not load: ${e.message}`, { bad: true }); }
+  }
+}
+
+function addRoom(r) {
+  const sec = h('section', { id: r.id, class: 'room hidden' });
+  $('main').append(sec);
+  const link = h('button', { class: 'room-link', 'data-room': r.id, html: `${r.icon ?? ''}${r.title}`, onclick: () => show(r.id) });
+  $('#sidebar .spacer').before(link);
+  try { r.mount(sec); } catch (e) { fail(e); }
+}
+
 // Keys go to the room that is open.
 addEventListener('keydown', (e) => {
   if (typing(e)) return;
   let used = false;
   if (app.room === 'record') used = record.key(e);
   else if (app.room === 'editor') used = editor.key(e);
+  else app.hooks.rooms.find((r) => r.id === app.room)?.key?.(e) && (used = true);
   if (used) e.preventDefault();
 });
 
@@ -127,9 +179,11 @@ api.on('recovered', (found) => {
   try { app.settings = await api.call('settings:get'); } catch (e) { fail(e); }
   setWall(app.settings.wall ?? 'sky');
   app.projectDir = app.settings.project ?? null;
+  await loadModules();
   cutting.init(app);
   editor.init(app);
   record.init(app);
+  for (const r of app.hooks.rooms) addRoom(r);
   renderHowTo();
   renderSettings();
   await cutting.refresh();

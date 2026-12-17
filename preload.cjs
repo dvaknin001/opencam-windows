@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld('opencam', {
   sendVideo: (id, data) => ipcRenderer.send('rec:video', id, data),
   sendAudio: (id, data) => ipcRenderer.send('rec:audio', id, data),
   on: (channel, fn) => {
-    if (!['progress', 'recovered'].includes(channel)) return;
+    if (!['progress', 'recovered', 'module'].includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },
   mediaURL: (file) => `media:///${encodeURIComponent(file.replace(/\\/g, '/')).replace(/%2F/g, '/').replace(/%3A/g, ':')}`,

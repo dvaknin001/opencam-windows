@@ -12,6 +12,7 @@ import * as media from '../lib/media.js';
 import * as recorder from '../lib/recorder.js';
 import { TakeSession } from '../lib/core/session.js';
 import * as T from '../lib/core/timeline.js';
+import * as compose from '../lib/render/compose.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = process.argv[2] ?? fs.mkdtempSync(path.join(os.tmpdir(), 'opencam-selftest-'));
@@ -86,13 +87,23 @@ if (words.length) ok(found.some((f) => f.why === 'Repeat' || f.why === 'Filler')
 
 // Export
 const out = store.exportName(dir, id, 'edit', 'Self test: one', '.mp4');
-await media.exportTake({ movie: files.movie, wav: files.wav, timeline, length: 12, fps: 30, out, kind: 'edit' });
+const docNow = store.readTake(dir, id);
+await compose.render({ dir, id, doc: docNow, edit: docNow.edit, timeline, out, kind: 'edit' });
 const e = await media.probe(out);
 ok(path.basename(out) === `${id}_edit_v1 - Self test one.mp4`, `export named ${path.basename(out)}`);
 ok(Math.abs(e.duration - 10) < 0.25, `the export is the take less its cuts (${e.duration.toFixed(2)} s of 10)`);
 ok(e.width === 1920 && e.audio, 'the export has the picture at its size, and the voice');
 const v = store.exportName(dir, id, 'voice', null, '.m4a');
-await media.exportTake({ movie: files.movie, wav: files.wav, timeline, length: 12, out: v, kind: 'voice' });
+await compose.render({ dir, id, doc: docNow, edit: docNow.edit, timeline, out: v, kind: 'voice' });
+// A part recorded in place of a cut (a fill of this same take, as Duplicate makes) plays there.
+const t2 = structuredClone(timeline);
+t2.cuts.push({ id: T.uuid(), start: 10, end: 10, why: 'Added', on: true, fill: { file: '.', parts: [{ start: 3, end: 4 }] } });
+const b = store.exportName(dir, id, 'edit', 'parts', '.mp4');
+await compose.render({ dir, id, doc: docNow, edit: docNow.edit, timeline: t2, out: b, kind: 'edit' });
+ok(Math.abs((await media.probe(b)).duration - 11) < 0.25, 'a duplicated part plays where it was put');
+const best = store.exportName(dir, id, 'edit', 'best', '.mov');
+await compose.render({ dir, id, doc: docNow, edit: docNow.edit, timeline, out: best, kind: 'best' });
+ok((await media.probe(best)).codec === 'prores', 'best quality is ProRes');
 ok(Math.abs((await media.probe(v)).duration - 10) < 0.15, 'only the voice');
 
 // A take cut short: pieces and a note are left, and the next start finishes it.

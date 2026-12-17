@@ -18,8 +18,34 @@ const S = {
 
 const el = {};
 
+/** What modules may use while recording: docs/MODULES.md. */
+export const rec = {
+  get recording() { return !!S.rec; },
+  get paused() { return !!S.rec?.paused; },
+  get id() { return S.rec?.id ?? null; },
+  get session() { return S.rec?.session ?? null; },
+  get files() { return S.rec?.files ?? null; },
+  get camera() { return S.video; },
+  get mic() { return S.audio; },
+  get cameraLabel() { return label(S.cameras, S.camera); },
+  get cameras() { return S.cameras; },
+  get stage() { return el.stage; },
+  get preview() { return el.video; },
+  get level() { return S.level; },
+  get script() { return S.script; },
+  get line() { return S.line; },
+  now: () => now(),
+  flash: (t) => flash(t),
+  remember: () => remember(),
+  start: () => start(), stop: (o) => stop(o), togglePause: () => togglePause(),
+  reopenCamera: () => openCamera(),
+  /** Extra streams to record beside the camera, set by modules before start: { name, stream } list. */
+  extras: [],
+};
+
 export function init(a) {
   app = a;
+  app.rec = rec;
   const root = $('#record');
   el.camera = h('select', { class: 'kit-field', title: 'Camera', onchange: () => { S.camera = el.camera.value; app.settings.camera = S.camera; api.call('settings:set', { camera: S.camera }); openCamera(); } });
   el.mic = h('select', { class: 'kit-field', title: 'Mic', onchange: () => { S.mic = el.mic.value; app.settings.mic = S.mic; api.call('settings:set', { mic: S.mic }); openMic(); } });
@@ -58,6 +84,9 @@ export function init(a) {
     h('div', { class: 'stage-wrap' }, el.stage, el.prompter),
     h('div', { id: 'transport', class: 'glass' }, el.recordBtn, el.clock, el.pause, el.mute, el.meter, el.strip, el.scrap, el.star),
   );
+  el.bar = root.querySelector('.bar');
+  el.transport = root.querySelector('#transport');
+  for (const f of app.hooks.recordToolbar) { try { f({ bar: el.bar, transport: el.transport, stage: el.stage }, rec); } catch (e) { console.error(e); } }
 
   S.mode = app.settings.prompterMode ?? 'side';
   S.size = app.settings.prompterSize ?? 26;
@@ -211,6 +240,7 @@ async function start() {
     S.tap.port.postMessage({ rolling: true, muted: S.muted });
     rec.autosave = setInterval(() => api.call('rec:autosave', id, session.take(now())).catch(() => {}), 5000);
     setRolling(true);
+    for (const f of app.hooks.recordStart) { try { f(rec, info); } catch (e) { console.error(e); } }
   } catch (e) {
     fail(e);
     S.rec = null;
@@ -236,8 +266,10 @@ async function stop({ edit = false } = {}) {
   setRolling(false, 'Saving...');
   try {
     await drain(rec);
+    for (const f of app.hooks.recordStop) { try { await f(rec, { id: rec.id, take, stopping: true }); } catch (e) { console.error(e); } }
     const saved = await api.call('rec:finish', rec.id, take);
     S.rec = null;
+    for (const f of app.hooks.recordStop) { try { await f(rec, { ...saved, saved: true }); } catch (e) { console.error(e); } }
     toast(`Saved ${rec.id}${take.marks.filter((m) => m.type === 'cut').length ? `, with ${take.marks.filter((m) => m.type === 'cut').length} cut` : ''}.`, { action: { label: 'Edit', run: () => app.openEditor(saved.dir, saved.id) } });
     app.refreshLibrary();
     if (edit) app.openEditor(saved.dir, saved.id);
@@ -256,6 +288,7 @@ async function cancel(again) {
   setRolling(false, again ? 'Restarting...' : 'Cancelled');
   try {
     await drain(rec);
+    for (const f of app.hooks.recordStop) { try { await f(rec, { id: rec.id, cancelled: true }); } catch (e) { console.error(e); } }
     await api.call('rec:cancel', rec.id);
   } catch (e) { fail(e); }
   S.rec = null;
@@ -344,6 +377,7 @@ function flash(text) {
 
 function tick() {
   requestAnimationFrame(tick);
+  if (app.room === 'record') for (const f of app.hooks.recordFrame) { try { f(rec, now()); } catch (e) { console.error(e); } }
   const pct = Math.max(0, Math.min(1, (S.level + 60) / 60));
   el.meter.firstChild.style.width = `${pct * 100}%`;
   if (!S.rec) { drawStrip(0); return; }
@@ -506,6 +540,7 @@ function dragOver(box) {
 // Keys
 
 export function key(e) {
+  for (const f of app.hooks.recordKeys) { try { if (f(e, rec)) return true; } catch (err) { console.error(err); } }
   const k = e.key, ctrl = e.ctrlKey;
   if (ctrl && k === '.') return stop(), true;
   if (ctrl && (k === 'r' || k === 'R')) return (S.rec ? cancel(true) : start()), true;

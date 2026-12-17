@@ -17,8 +17,38 @@ const E = {
 };
 const el = {};
 
+/** What modules may use: docs/MODULES.md. */
+export const ed = {
+  get take() { return E.take; },
+  get timeline() { return E.take?.edit.timeline; },
+  get length() { return E.take?.length ?? 0; },
+  get words() { return E.take?.words ?? null; },
+  get video() { return el.video; },
+  get player() { return el.player; },
+  get selection() { return E.sel; },
+  set selection(r) { E.sel = r; draw(); },
+  get picked() { return E.picked; },
+  set picked(id) { E.picked = id; draw(); },
+  time: () => el.video.currentTime,
+  seek: (t) => seek(t),
+  play: () => play(), pause: () => pause(), playing: () => !el.video.paused,
+  /** A named step that can be undone; `body` changes the timeline it is given. */
+  change: (name, body) => change(name, body),
+  /** Saves keys of the edit outside the timeline (title, more, finds...), not undoable. */
+  saveEdit: (patch) => { Object.assign(E.take.edit, patch); return save(); },
+  save: () => save(),
+  refresh: () => { renderWords(); renderFinds(); draw(); for (const p of panels()) p.refresh?.(ed); },
+  draw: () => draw(),
+  view: () => view(),
+  reopen: () => E.take && open(E.take.dir, E.take.id),
+  setSource: (file) => { const t = el.video.currentTime; el.video.src = api.mediaURL(file); el.video.currentTime = t; },
+  showTab: (id) => setTab(id),
+};
+const panels = () => app?.hooks.editorPanels ?? [];
+
 export function init(a) {
   app = a;
+  app.ed = ed;
   const root = $('#editor');
   el.title = h('input', { class: 'title', placeholder: 'Give this take a title', onchange: () => saveTitle(), onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } });
   el.video = h('video', { preload: 'auto', onerror: () => cannotPlay() });
@@ -31,6 +61,14 @@ export function init(a) {
     h('button', { 'data-tab': 'words', onclick: () => setTab('words') }, 'Transcript'),
     h('button', { 'data-tab': 'finds', onclick: () => setTab('finds') }, 'Clean up'));
   el.side = h('div', { id: 'side', class: 'glass' }, el.tabs, el.panelWords, el.panelFinds);
+  el.panels = {};
+  for (const p of panels()) {
+    el.tabs.append(h('button', { 'data-tab': p.id, onclick: () => setTab(p.id) }, p.title));
+    const box = h('div', { class: 'panel hidden', 'data-panel': p.id });
+    el.panels[p.id] = box;
+    el.side.append(box);
+  }
+  el.tabs.style.flexWrap = 'wrap';
   el.play = h('button', { class: 'round', title: 'Play and pause (Space), with the cuts skipped', html: icon.play, onclick: () => togglePlay() });
   el.time = h('div', { id: 'tl-time' });
   el.hideBtn = h('button', { class: 'pill small', title: 'Hide or show the cuts (H)', onclick: () => { E.hide = !E.hide; draw(); el.hideBtn.classList.toggle('on', E.hide); } }, 'Hide cuts');
@@ -53,6 +91,8 @@ export function init(a) {
       el.canvas),
   );
 
+  for (const p of panels()) { try { p.mount(el.panels[p.id], ed); } catch (e) { console.error(e); } }
+  for (const o of app.hooks.overlays) { try { o.mount(el.player, ed); } catch (e) { console.error(e); } }
   el.canvas.addEventListener('mousedown', down);
   el.canvas.addEventListener('dblclick', dbl);
   el.canvas.addEventListener('contextmenu', context);
@@ -81,6 +121,8 @@ export async function open(dir, id) {
     renderFinds();
     setTab(E.tab);
     draw();
+    for (const f of app.hooks.onTakeOpen) { try { f(ed); } catch (e) { console.error(e); } }
+    for (const p of panels()) { try { p.refresh?.(ed); } catch (e) { console.error(e); } }
     api.call('take:peaks', dir, id).then((p) => { if (E.take?.id === id) { E.peaks = p.peaks; E.rate = p.rate; draw(); } }).catch(() => {});
   } catch (e) { fail(e); app.show('cutting'); }
 }
@@ -129,6 +171,12 @@ function change(name, body) {
   renderWords();
   renderFinds();
   draw();
+  afterChange(name);
+}
+
+function afterChange(name) {
+  for (const f of app.hooks.onChange) { try { f(ed, name); } catch (e) { console.error(e); } }
+  for (const p of panels()) { try { p.refresh?.(ed); } catch (e) { console.error(e); } }
 }
 
 function undoRedo(redo) {
@@ -139,6 +187,7 @@ function undoRedo(redo) {
   toast(`${redo ? 'Redid' : 'Undid'} ${name}`, { seconds: 2 });
   save();
   renderWords(); renderFinds(); draw();
+  afterChange(name);
 }
 
 function saveTitle() {
@@ -182,6 +231,7 @@ function frame() {
   el.time.textContent = `${clock(ax.toView(t), true)} / ${clock(ax.total, true)}`;
   highlightWord(t);
   draw();
+  for (const o of app.hooks.overlays) { try { o.frame?.(t, ed); } catch (e) { console.error(e); } }
 }
 
 // The timeline
@@ -270,6 +320,7 @@ function draw() {
     g.fillRect(v.xOf(E.sel.start), top, v.xOf(E.sel.end) - v.xOf(E.sel.start), bottom - top);
   }
   if (E.inAt !== null) { g.fillStyle = '#6aa8ff'; g.fillRect(v.xOf(E.inAt) - 1, top, 2, bottom - top); g.fillText('I', v.xOf(E.inAt) + 3, top + 10); }
+  for (const r of app.hooks.timelineRows) { try { g.save(); r.draw(g, v, ed, { top, bottom, W, H }); g.restore(); } catch (e) { console.error(e); } }
   // The playhead
   const px = v.xOf(el.video.currentTime || 0);
   g.fillStyle = '#fff';
@@ -490,6 +541,7 @@ function setTab(tab) {
   el.tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   el.panelWords.classList.toggle('hidden', tab !== 'words');
   el.panelFinds.classList.toggle('hidden', tab !== 'finds');
+  for (const [id, box] of Object.entries(el.panels ?? {})) box.classList.toggle('hidden', tab !== id);
 }
 
 async function findAll() {
@@ -548,7 +600,9 @@ function exportMenu(e) {
   const r = e.currentTarget.getBoundingClientRect();
   menu(r.left - 100, r.bottom + 6, [
     { label: 'Video, ready to post', run: () => doExport('edit') },
+    { label: 'Best quality (MOV)', run: () => doExport('best') },
     { label: 'Only the voice', run: () => doExport('voice') },
+    ...app.hooks.exportKinds.map((k) => ({ label: k.label, run: () => (k.run ? k.run(ed) : doExport(k.kind)) })),
   ]);
 }
 
@@ -580,6 +634,7 @@ function moreMenu(e) {
     'line',
     { label: E.take.words ? 'Make the transcript again' : 'Make transcript', run: () => { setTab('words'); transcribe(); } },
     { label: 'Put back every cut', run: () => change('Put back every cut', (x) => { x.cuts.forEach((c) => { if (!c.gone) c.on = false; }); }) },
+    ...app.hooks.editorMenu.flatMap((f) => { try { const items = f(ed); return items?.length ? ['line', ...items] : []; } catch { return []; } }),
     'line',
     { label: 'Show the take in its folder', run: () => api.call('shell:reveal', E.take.movie) },
   ]);
@@ -589,6 +644,7 @@ function moreMenu(e) {
 
 export function key(e) {
   if (!E.take) return false;
+  for (const f of app.hooks.editorKeys) { try { if (f(e, ed)) return true; } catch (err) { console.error(err); } }
   const k = e.key, ctrl = e.ctrlKey;
   if (ctrl && (k === 'z' || k === 'Z')) return undoRedo(e.shiftKey), true;
   if (ctrl && (k === 'y' || k === 'Y')) return undoRedo(true), true;

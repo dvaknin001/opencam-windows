@@ -9,6 +9,7 @@ import * as store from './lib/store.js';
 import * as media from './lib/media.js';
 import * as recorder from './lib/recorder.js';
 import { normalize, fromRecording } from './lib/core/timeline.js';
+import * as compose from './lib/render/compose.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -66,6 +67,7 @@ app.whenReady().then(async () => {
 
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(['media', 'display-capture', 'fullscreen', 'clipboard-sanitized-write'].includes(permission)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => ['media', 'display-capture'].includes(permission));
+  await loadModules();
   createWindow();
   if (process.env.OPENCAM_SMOKE) smoke(process.env.OPENCAM_SMOKE);
 
@@ -116,6 +118,37 @@ function smoke(out) {
 
 app.on('window-all-closed', () => app.quit());
 
+/**
+ * What the modules in lib/ipc/*.js get: see docs/MODULES.md. Each exports `register(ctx)`, and adds its own handlers with
+ * ctx.handle. Nothing else of main.js is theirs to change.
+ */
+const ctx = {
+  get settings() { return settings; },
+  get win() { return win; },
+  here, app, store, media, compose, recorder, shell, dialog,
+  handle: (...a) => handle(...a),
+  on: (name, fn) => ipcMain.on(name, fn),
+  send: (...a) => send(...a),
+  trash: (f) => shell.trashItem(f),
+  saveSettings: () => saveSettings(),
+  resolveLibrary: null, // set by the library module: clip id -> file path
+  afterTake: [], // functions (dir, id, doc) run after each take is saved
+  onQuit: [],
+};
+
+async function loadModules() {
+  const dir = path.join(here, 'lib', 'ipc');
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.js')).sort() : []) {
+    try { (await import(pathToFileURL(path.join(dir, f)).href)).register?.(ctx); } catch (e) { console.error(`module ${f}: ${e.stack}`); }
+  }
+}
+
+/** The window's modules, renderer/modules/*.js. */
+const rendererModules = () => {
+  const dir = path.join(here, 'renderer', 'modules');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.js')).sort() : [];
+};
+
 const handle = (name, fn) => ipcMain.handle(name, async (_e, ...args) => {
   try { return { ok: true, value: await fn(...args) }; } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -123,6 +156,7 @@ const send = (channel, ...args) => win?.webContents.send(channel, ...args);
 
 // Settings
 
+handle('app:modules', () => rendererModules());
 handle('settings:get', () => ({ ...settings, tools: media.findTools() }));
 handle('settings:set', (patch) => { Object.assign(settings, patch); saveSettings(); store.ensureRoot(settings.root); return settings; });
 handle('settings:chooseRoot', async () => {
@@ -213,17 +247,16 @@ handle('take:transcribe', (dir, id) => new Promise((resolve, reject) => {
 }));
 
 let exporting = null;
+/** kind: edit (MP4 to post), best (MOV, best quality) or voice. Modules add more kinds through ctx.exportKinds. */
 handle('take:export', async (dir, id, kind, timeline, title) => {
   const doc = store.readTake(dir, id);
-  const movie = path.join(dir, 'media', `${id}.mov`);
-  const wavFile = path.join(dir, 'media', `${id}.WAV`);
-  const wav = fs.existsSync(wavFile) ? wavFile : movie;
-  const out = store.exportName(dir, id, kind === 'voice' ? 'voice' : 'edit', title, kind === 'voice' ? '.m4a' : '.mp4');
+  const ext = { voice: '.m4a', best: '.mov' }[kind] ?? '.mp4';
+  const out = store.exportName(dir, id, kind === 'voice' ? 'voice' : 'edit', title, ext);
   exporting = new AbortController();
   try {
-    await media.exportTake({
-      movie, wav, timeline: normalize(timeline), length: doc.recording?.duration_s ?? 0, fps: doc.recording?.video?.fps,
-      out, kind, signal: exporting.signal, onProgress: (p) => send('progress', { what: 'export', id, p }),
+    await compose.render({
+      dir, id, doc, edit: doc.edit, timeline, kind, out, settings, resolveLibrary: ctx.resolveLibrary,
+      signal: exporting.signal, onProgress: (p) => send('progress', { what: 'export', id, p }),
     });
   } finally { exporting = null; }
   return out;
@@ -239,6 +272,7 @@ handle('rec:autosave', (id, take) => recorder.autosave(id, take));
 handle('rec:finish', async (id, take) => {
   const r = await recorder.finish(id, take);
   media.thumbnail(r.doc ? path.join(r.dir, 'media', `${id}.mov`) : '', path.join(r.dir, 'cache', `${id}.thumb.jpg`), 0.5).catch(() => {});
+  for (const f of ctx.afterTake) Promise.resolve().then(() => f(r.dir, r.id, r.doc)).catch((e) => console.error(e));
   return { dir: r.dir, id: r.id };
 });
 handle('rec:cancel', (id) => recorder.cancel(id, trash));
