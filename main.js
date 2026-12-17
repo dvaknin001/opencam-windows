@@ -200,11 +200,21 @@ handle('take:open', (dir, id) => {
   try { words = JSON.parse(fs.readFileSync(path.join(dir, 'cache', `${id}.words.json`), 'utf8')).words; } catch {}
   const movie = path.join(dir, 'media', `${id}.mov`);
   const proxyFile = path.join(dir, 'cache', `${id}.proxy.mp4`);
+  const own = doc.recording?.duration_s ?? 0;
+  const files = fs.existsSync(path.join(dir, 'media')) ? fs.readdirSync(path.join(dir, 'media')) : [];
+  // Where each part from elsewhere is: the project's assets, a job's, or the library.
+  const paths = {};
+  const c = { dir, resolveLibrary: ctx.resolveLibrary };
+  for (const cut of edit.timeline.cuts) {
+    const f = cut.fill?.file;
+    if (!f || f === '.' || !/^(library|made)\//.test(f)) continue;
+    try { const p = compose.mediaPath(c, f); if (fs.existsSync(p)) paths[f] = p; } catch {}
+  }
   return {
-    dir, id, doc, edit, words,
+    dir, id, doc, edit, words, files, paths, own,
     movie, wav: path.join(dir, 'media', `${id}.WAV`),
     proxy: fs.existsSync(proxyFile) ? proxyFile : null,
-    length: doc.recording?.duration_s ?? 0,
+    length: own + (edit.more ?? []).reduce((s, m) => s + m.length, 0),
   };
 });
 

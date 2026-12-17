@@ -2,6 +2,7 @@
 
 import { h, $, api, toast, fail, ask, menu, clock, icon } from './kit.js';
 import * as T from '../lib/core/timeline.js';
+import { Player } from './player.js';
 
 let app;
 const E = {
@@ -29,7 +30,7 @@ export const ed = {
   set selection(r) { E.sel = r; draw(); },
   get picked() { return E.picked; },
   set picked(id) { E.picked = id; draw(); },
-  time: () => el.video.currentTime,
+  time: () => now(),
   seek: (t) => seek(t),
   play: () => play(), pause: () => pause(), playing: () => !el.video.paused,
   /** A named step that can be undone; `body` changes the timeline it is given. */
@@ -42,6 +43,7 @@ export const ed = {
   view: () => view(),
   reopen: () => E.take && open(E.take.dir, E.take.id),
   setSource: (file) => { const t = el.video.currentTime; el.video.src = api.mediaURL(file); el.video.currentTime = t; },
+  get player() { return E.player; },
   showTab: (id) => setTab(id),
 };
 const panels = () => app?.hooks.editorPanels ?? [];
@@ -115,8 +117,8 @@ export async function open(dir, id) {
     el.title.value = t.edit.title ?? '';
     el.title.placeholder = id;
     el.video.classList.toggle('flipped', t.edit.timeline.flipped === true);
-    el.video.src = api.mediaURL(t.proxy ?? t.movie);
-    el.video.currentTime = 0;
+    E.player = new Player(el.video, (file) => fileURL(file));
+    E.player.load({ id, length: t.own, more: t.edit.more, timeline: t.edit.timeline, files: t.files });
     renderWords();
     renderFinds();
     setTab(E.tab);
@@ -137,11 +139,26 @@ async function cannotPlay() {
   try {
     const file = await api.call('take:proxy', E.take.dir, E.take.id);
     E.take.proxy = file;
-    el.video.src = api.mediaURL(file);
+    E.player.file = null;
+    E.player.seek(now());
   } catch (e) { fail(e); }
   box.remove();
   E.makingProxy = false;
 }
+
+/** A playable address for a file named in the edit. */
+function fileURL(file) {
+  const t = E.take;
+  if (!t) return null;
+  if (file === `${t.id}.mov` && t.proxy) return api.mediaURL(t.proxy);
+  if (t.paths?.[file]) return api.mediaURL(t.paths[file]);
+  if (/^(library|made)\//.test(file)) return null;
+  if (t.files && !t.files.includes(file)) return null;
+  return api.mediaURL(`${t.dir}\\media\\${file}`);
+}
+
+/** The playhead, in recording seconds. */
+const now = () => E.player?.time ?? 0;
 
 function progress({ what, id, p }) {
   if (id !== E.take?.id) return;
@@ -153,7 +170,7 @@ function progress({ what, id, p }) {
 // Saving. Every change is a named step that can be undone, saved with the take.
 
 const tl = () => E.take.edit.timeline;
-const length = () => E.take.length;
+const length = () => E.player?.length ?? E.take.length;
 
 async function save() {
   const e = E.take.edit;
@@ -167,6 +184,7 @@ async function save() {
 function change(name, body) {
   T.step(E.take.edit, name);
   body(tl());
+  E.player?.setTimeline(tl());
   save();
   renderWords();
   renderFinds();
@@ -184,6 +202,7 @@ function undoRedo(redo) {
   const name = redo ? T.redo(E.take.edit) : T.undo(E.take.edit);
   if (!name) return toast(redo ? 'Nothing to redo.' : 'Nothing to undo.');
   E.take.edit.timeline = T.normalize(E.take.edit.timeline ?? T.fromRecording(E.take.doc.recording));
+  E.player.setTimeline(tl());
   toast(`${redo ? 'Redid' : 'Undid'} ${name}`, { seconds: 2 });
   save();
   renderWords(); renderFinds(); draw();
@@ -201,30 +220,21 @@ function saveTitle() {
 function togglePlay() { if (el.video.paused) play(); else pause(); }
 function play() {
   if (!E.take) return;
-  const out = T.cutAt(tl(), el.video.currentTime);
-  if (out) el.video.currentTime = T.removed(tl(), length()).find((r) => el.video.currentTime >= r.start && el.video.currentTime < r.end)?.end ?? out.end;
-  if (el.video.currentTime >= length() - 0.05) el.video.currentTime = T.kept(tl(), length())[0]?.start ?? 0;
-  el.video.play().catch(() => {});
-  el.play.innerHTML = icon.pause;
+  if (now() >= length() - 0.05) E.player.seek(T.kept(tl(), length())[0]?.start ?? 0);
+  if (E.player.play(() => { el.play.innerHTML = icon.play; })) el.play.innerHTML = icon.pause;
 }
-export function pause() { el.video.pause(); if (el.play) el.play.innerHTML = icon.play; }
+export function pause() { E.player?.pause(); if (!E.player) el.video.pause(); if (el.play) el.play.innerHTML = icon.play; }
 
-function seek(t) { el.video.currentTime = Math.max(0, Math.min(length(), t)); draw(); }
+function seek(t) { E.player.seek(Math.max(0, Math.min(length(), t))); draw(); }
 
 function frame() {
   requestAnimationFrame(frame);
   if (!E.take || $('#editor').classList.contains('hidden')) return;
-  const t = el.video.currentTime;
+  E.player.tick();
+  const t = now();
   const timeline = tl();
-  if (!el.video.paused) {
-    const r = T.removed(timeline, length()).find((x) => t >= x.start && t < x.end - 0.01);
-    if (r) {
-      if (r.end >= length() - 0.05) { pause(); } else el.video.currentTime = r.end;
-    }
-    if (el.video.ended) pause();
-  }
   // Muted parts are silent, as they will be in the export.
-  const quiet = timeline.voiceOn === false || timeline.quiet.some((q) => t >= q.start && t < q.end);
+  const quiet = timeline.voiceOn === false || (!E.player.inPart && timeline.quiet.some((q) => t >= q.start && t < q.end));
   el.video.muted = quiet;
   el.video.volume = Math.min(1, timeline.volume ?? 1);
   const ax = T.axis(timeline, length(), true);
@@ -322,7 +332,7 @@ function draw() {
   if (E.inAt !== null) { g.fillStyle = '#6aa8ff'; g.fillRect(v.xOf(E.inAt) - 1, top, 2, bottom - top); g.fillText('I', v.xOf(E.inAt) + 3, top + 10); }
   for (const r of app.hooks.timelineRows) { try { g.save(); r.draw(g, v, ed, { top, bottom, W, H }); g.restore(); } catch (e) { console.error(e); } }
   // The playhead
-  const px = v.xOf(el.video.currentTime || 0);
+  const px = v.xOf(now() || 0);
   g.fillStyle = '#fff';
   g.fillRect(px - 1, 0, 2, H);
 }
@@ -421,7 +431,7 @@ function wheel(e) {
 
 function zoomBy(f, around) {
   const v = view();
-  const at = around ?? v.ax.toView(el.video.currentTime);
+  const at = around ?? v.ax.toView(now());
   E.zoom = Math.max(1, Math.min(400, E.zoom * f));
   const visible = v.ax.total / E.zoom;
   E.scroll = Math.max(0, at - visible / 2);
@@ -449,7 +459,7 @@ function cutSel() {
 }
 
 function splitHere() {
-  const at = el.video.currentTime;
+  const at = now();
   change('Split', (t) => { if (!T.split(t, at)) toast('There is a split there already.'); });
 }
 
@@ -464,7 +474,7 @@ function del() {
   }
   const t = tl();
   if (!t.splits.length) return toast('Drag on the timeline to pick a part, or press S to split first.');
-  const part = T.partAround(t, el.video.currentTime, length());
+  const part = T.partAround(t, now(), length());
   change('Delete a part', (tt) => T.deleteRange(tt, part, length()));
 }
 
@@ -654,10 +664,10 @@ export function key(e) {
   if (ctrl || e.altKey) return false;
   switch (k) {
     case ' ': togglePlay(); return true;
-    case 'i': case 'I': E.inAt = el.video.currentTime; draw(); return true;
+    case 'i': case 'I': E.inAt = now(); draw(); return true;
     case 'o': case 'O': {
       if (E.inAt === null) { toast('Press I where the cut starts.'); return true; }
-      const a = E.inAt, b = el.video.currentTime;
+      const a = E.inAt, b = now();
       E.inAt = null;
       change('Cut', (t) => T.addCut(t, a, b, 'Cut', length()));
       return true;
@@ -665,10 +675,10 @@ export function key(e) {
     case 's': case 'S': splitHere(); return true;
     case 'Delete': case 'Backspace': del(); return true;
     case 'h': case 'H': E.hide = !E.hide; el.hideBtn.classList.toggle('on', E.hide); draw(); return true;
-    case 'k': case 'K': change('Star', (t) => T.toggleStar(t, el.video.currentTime)); return true;
+    case 'k': case 'K': change('Star', (t) => T.toggleStar(t, now())); return true;
     case 'Escape': E.sel = null; E.picked = null; E.inAt = null; window.getSelection()?.removeAllRanges(); draw(); return true;
-    case 'ArrowLeft': seek(el.video.currentTime - (e.shiftKey ? 5 : 1 / 30)); return true;
-    case 'ArrowRight': seek(el.video.currentTime + (e.shiftKey ? 5 : 1 / 30)); return true;
+    case 'ArrowLeft': seek(now() - (e.shiftKey ? 5 : 1 / 30)); return true;
+    case 'ArrowRight': seek(now() + (e.shiftKey ? 5 : 1 / 30)); return true;
     case 'Home': seek(0); return true;
     default: return false;
   }
