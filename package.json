@@ -1,0 +1,52 @@
+{
+  "name": "opencam-windows",
+  "productName": "OpenCam",
+  "version": "1.0.0",
+  "description": "A free recording studio for your Windows PC. Plug in your camera and mic, record, edit.",
+  "type": "module",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "selftest": "node tools/selftest.js",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "com.theopencam.opencam.windows",
+    "productName": "OpenCam",
+    "files": [
+      "main.js",
+      "preload.cjs",
+      "lib/**",
+      "renderer/**",
+      "tools/**",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "OpenCam-Setup-${version}.exe"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "asarUnpack": [
+      "tools/**"
+    ],
+    "portable": {
+      "artifactName": "OpenCam-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  }
+}

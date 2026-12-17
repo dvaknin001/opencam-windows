@@ -1,0 +1,3 @@
+[submodule "opencam"]
+	path = opencam
+	url = https://github.com/theopencam/opencam.git
