@@ -1,5 +1,9 @@
 # OpenCam for Windows
 
+## iPhone capture edition
+
+[Pair an iPhone and follow your voice](docs/modules/iphone.md). With a separate FaceCam checkout and the local runtime installed, use the iPhone room or run `npm run iphone`. The front camera, wide framing and voice tracker are selected by default. The capture edition keeps spoken edit notes and saves FaceCam takes under the recordings root in iPhone. The existing desktop recorder below has its own controls.
+
 The Windows version of [OpenCam](https://github.com/theopencam/opencam), the free recording studio for your Mac. The same idea: **cut the bad parts while you record, not after.** Plug in your camera and mic, record, press `X` when you flub a line, and the bad ones are already cut when you stop.
 
 It saves takes in the Mac app's own format ([FORMAT.md](https://github.com/theopencam/opencam/blob/main/docs/FORMAT.md)), so a project folder made on Windows opens on a Mac, and a take recorded on a Mac opens here.

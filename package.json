@@ -8,6 +8,9 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "iphone": "electron . --iphone",
+    "test:iphone": "electron tools/iphone-smoke.js",
+    "build:iphone": "node scripts/build-iphone.cjs",
     "test": "node --test test/",
     "selftest": "node tools/selftest.js",
     "dist": "electron-builder --win"

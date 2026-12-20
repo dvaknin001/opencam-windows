@@ -54,6 +54,17 @@ if (process.env.OPENCAM_USERDATA) app.setPath('userData', process.env.OPENCAM_US
 app.whenReady().then(async () => {
   loadSettings();
   if (process.env.OPENCAM_ROOT) settings.root = process.env.OPENCAM_ROOT;
+  // Direct iPhone launch skips the PC webcam and opens only the capture window.
+  if (process.argv.includes('--iphone')) {
+    try {
+      const { launch } = await import('./lib/iphone/controller.js');
+      await launch(path.join(settings.root, 'iPhone'));
+    } catch (e) {
+      dialog.showErrorBox('OpenCam | iPhone', e.message);
+      app.quit();
+    }
+    return;
+  }
   store.ensureRoot(settings.root);
   store.finishMoves(settings.root);
 
